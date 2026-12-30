@@ -27,11 +27,15 @@ def digest(value):
     return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
 
 
+def has_fields(record, fields):
+    return isinstance(record, dict) and record.keys() == fields
+
+
 def check_prompt(prompt, observation, number):
-    if not isinstance(prompt, dict) or prompt.keys() != {
+    if not has_fields(prompt, {
         "task_id", "step", "observation_id", "image_ref",
         "accessibility_ref", "instruction",
-    }:
+    }):
         return "PROMPT_FIELD_NOT_ALLOWED"
     if prompt["instruction"] != "Place a star on the sticker board, then finish the board.":
         return "PROMPT_INSTRUCTION_MISMATCH"
@@ -72,9 +76,9 @@ def check_assets(fixture, prompt, frame):
 
 
 def check_proposal(proposal, frame_id, target):
-    if not isinstance(proposal, dict) or proposal.keys() != {
+    if not has_fields(proposal, {
         "kind", "target", "observation_id", "origin",
-    }:
+    }):
         return "INVALID_PROPOSAL"
     if proposal["observation_id"] != frame_id:
         return "ACTION_FRAME_MISMATCH"
@@ -83,13 +87,14 @@ def check_proposal(proposal, frame_id, target):
     return None
 
 
-def check_step(fixture, step, observation, frame, number):
+def check_step(fixture, step, observation, number):
     if not isinstance(step, dict):
         return "PROMPT_FIELD_NOT_ALLOWED"
     prompt = step.get("prompt")
     rejected = check_prompt(prompt, observation, number)
     if rejected:
         return rejected
+    frame = FRAMES[number - 1]
     rejected = check_assets(fixture, prompt, frame)
     if rejected:
         return rejected
@@ -97,7 +102,7 @@ def check_step(fixture, step, observation, frame, number):
 
 
 def check_expected_state(state):
-    if not isinstance(state, dict) or state.keys() != {"star_placed", "board_finished"}:
+    if not has_fields(state, {"star_placed", "board_finished"}):
         return "INVALID_EXPECTED_STATE"
     if any(type(value) is not bool for value in state.values()):
         return "INVALID_EXPECTED_STATE"
@@ -112,8 +117,8 @@ def verify(fixture):
     if (len(steps), len(observations)) != (len(FRAMES), len(FRAMES)):
         return "OBSERVATION_ORDER"
 
-    for number, (step, observation, frame) in enumerate(zip(steps, observations, FRAMES), 1):
-        rejected = check_step(fixture, step, observation, frame, number)
+    for number, (step, observation) in enumerate(zip(steps, observations), 1):
+        rejected = check_step(fixture, step, observation, number)
         if rejected:
             return rejected
 
@@ -153,26 +158,19 @@ def verify_negative_controls(fixture):
     return rejection_codes
 
 
-def main():
-    path = Path(__file__).with_name("mock_observation.json")
-    fixture = json.loads(path.read_text(encoding="utf-8"))
-    result = verify(fixture)
-    if result != "PASS":
-        raise SystemExit(f"Candidate failed: {result}")
-    rejection_codes = verify_negative_controls(fixture)
+def prompt_input(fixture, prompt):
+    return {
+        "prompt": prompt,
+        "image": fixture["images"][prompt["image_ref"]],
+        "accessibility": fixture["accessibility"][prompt["accessibility_ref"]],
+    }
 
-    inputs = []
-    proposals = []
-    for step in fixture["steps"]:
-        prompt = step["prompt"]
-        inputs.append({
-            "prompt": prompt,
-            "image": fixture["images"][prompt["image_ref"]],
-            "accessibility": fixture["accessibility"][prompt["accessibility_ref"]],
-        })
-        proposals.append(step["proposal"])
 
-    evidence = {
+def build_evidence(fixture, result, rejection_codes):
+    steps = fixture["steps"]
+    inputs = [prompt_input(fixture, step["prompt"]) for step in steps]
+    proposals = [step["proposal"] for step in steps]
+    return {
         "candidate": {
             **{key: fixture[key] for key in (
                 "fixture_id", "source_revision", "family", "split", "rights_reference",
@@ -191,6 +189,16 @@ def main():
             "application_unverified": 1,
         },
     }
+
+
+def main():
+    path = Path(__file__).with_name("mock_observation.json")
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    result = verify(fixture)
+    if result != "PASS":
+        raise SystemExit(f"Candidate failed: {result}")
+    rejection_codes = verify_negative_controls(fixture)
+    evidence = build_evidence(fixture, result, rejection_codes)
     print(canonical({"evidence": evidence, "evidence_sha256": digest(evidence)}))
 
 
