@@ -1,0 +1,77 @@
+{
+  "fixture_id": "mock-sticker-board-v1",
+  "source_revision": "a0d96e6247d179eeb42ec8925ed3be691765ebd9",
+  "family": "mock-sticker-board",
+  "split": "held-out",
+  "rights_reference": "README.md#rights-and-provenance",
+  "observations": [
+    {
+      "id": "frame-1",
+      "image_ref": "board-before.pbm",
+      "accessibility_ref": "board-before.ax"
+    },
+    {
+      "id": "frame-2",
+      "image_ref": "board-after.pbm",
+      "accessibility_ref": "board-after.ax"
+    }
+  ],
+  "images": {
+    "board-before.pbm": "P1\n5 3\n1 1 0 1 1\n1 0 0 0 1\n1 1 0 1 1\n",
+    "board-after.pbm": "P1\n5 3\n1 1 1 1 1\n1 0 1 0 1\n1 1 1 1 1\n"
+  },
+  "accessibility": {
+    "board-before.ax": [
+      {
+        "id": "place-star",
+        "role": "button",
+        "name": "Place star"
+      }
+    ],
+    "board-after.ax": [
+      {
+        "id": "finish-board",
+        "role": "button",
+        "name": "Finish board"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "prompt": {
+        "task_id": "sticker-board",
+        "step": 1,
+        "observation_id": "frame-1",
+        "image_ref": "board-before.pbm",
+        "accessibility_ref": "board-before.ax",
+        "instruction": "Place a star on the sticker board, then finish the board."
+      },
+      "proposal": {
+        "kind": "select",
+        "target": "place-star",
+        "observation_id": "frame-1",
+        "origin": "simulated"
+      }
+    },
+    {
+      "prompt": {
+        "task_id": "sticker-board",
+        "step": 2,
+        "observation_id": "frame-2",
+        "image_ref": "board-after.pbm",
+        "accessibility_ref": "board-after.ax",
+        "instruction": "Place a star on the sticker board, then finish the board."
+      },
+      "proposal": {
+        "kind": "select",
+        "target": "finish-board",
+        "observation_id": "frame-2",
+        "origin": "simulated"
+      }
+    }
+  ],
+  "expected_state": {
+    "star_placed": true,
+    "board_finished": true
+  }
+}
