@@ -27,75 +27,105 @@ def digest(value):
     return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
 
 
-def verify(fixture):
-    steps = fixture["steps"]
-    observations = fixture["observations"]
-    if len(steps) != len(FRAMES) or len(observations) != len(FRAMES):
+def check_prompt(prompt, observation, number):
+    if not isinstance(prompt, dict) or prompt.keys() != {
+        "task_id", "step", "observation_id", "image_ref",
+        "accessibility_ref", "instruction",
+    }:
+        return "PROMPT_FIELD_NOT_ALLOWED"
+    if prompt["instruction"] != "Place a star on the sticker board, then finish the board.":
+        return "PROMPT_INSTRUCTION_MISMATCH"
+    if (prompt["task_id"], type(prompt["step"]), prompt["step"]) != ("sticker-board", int, number):
         return "OBSERVATION_ORDER"
+    if not isinstance(observation, dict):
+        return "OBSERVATION_ORDER"
+    frame_id = f"frame-{number}"
+    observed = (
+        observation.get("id"), observation.get("image_ref"), observation.get("accessibility_ref")
+    )
+    referenced = (frame_id, prompt["image_ref"], prompt["accessibility_ref"])
+    if prompt["observation_id"] != frame_id or observed != referenced:
+        return "OBSERVATION_ORDER"
+    return None
 
-    for number, (step, observation, frame) in enumerate(zip(steps, observations, FRAMES), 1):
-        prompt = step["prompt"]
-        if set(prompt) != {
-            "task_id", "step", "observation_id", "image_ref",
-            "accessibility_ref", "instruction",
-        }:
-            return "PROMPT_FIELD_NOT_ALLOWED"
-        if prompt["instruction"] != "Place a star on the sticker board, then finish the board.":
-            return "PROMPT_INSTRUCTION_MISMATCH"
-        if (
-            prompt["task_id"] != "sticker-board"
-            or type(prompt["step"]) is not int
-            or prompt["step"] != number
-            or observation["id"] != f"frame-{number}"
-            or prompt["observation_id"] != observation["id"]
-            or prompt["image_ref"] != observation["image_ref"]
-            or prompt["accessibility_ref"] != observation["accessibility_ref"]
-        ):
-            return "OBSERVATION_ORDER"
 
-        asset_name, expected_image, expected_node = frame
-        image_ref = f"{asset_name}.pbm"
-        accessibility_ref = f"{asset_name}.ax"
-        if prompt["image_ref"] != image_ref or prompt["accessibility_ref"] != accessibility_ref:
-            return "MOCK_ASSET_FRAME_MISMATCH"
+def mock_asset(assets, reference):
+    return assets.get(reference) if isinstance(assets, dict) else None
 
-        image = fixture["images"].get(image_ref)
-        nodes = fixture["accessibility"].get(accessibility_ref)
-        if not image or not nodes:
-            return "MISSING_MOCK_ASSET"
-        if image != expected_image:
-            return "MOCK_ASSET_FRAME_MISMATCH"
-        if nodes != [expected_node]:
-            return "INVALID_ACCESSIBILITY_NODE"
 
-        proposal = step["proposal"]
-        if set(proposal) != {"kind", "target", "observation_id", "origin"}:
-            return "INVALID_PROPOSAL"
-        if proposal["observation_id"] != prompt["observation_id"]:
-            return "ACTION_FRAME_MISMATCH"
-        if (
-            proposal["origin"] != "simulated"
-            or proposal["kind"] != "select"
-            or proposal["target"] != expected_node["id"]
-        ):
-            return "INVALID_PROPOSAL"
+def check_assets(fixture, prompt, frame):
+    asset_name, expected_image, expected_node = frame
+    image_ref = f"{asset_name}.pbm"
+    accessibility_ref = f"{asset_name}.ax"
+    if (prompt["image_ref"], prompt["accessibility_ref"]) != (image_ref, accessibility_ref):
+        return "MOCK_ASSET_FRAME_MISMATCH"
 
+    image = mock_asset(fixture.get("images"), image_ref)
+    nodes = mock_asset(fixture.get("accessibility"), accessibility_ref)
+    if image is None or nodes is None:
+        return "MISSING_MOCK_ASSET"
+    if image != expected_image:
+        return "MOCK_ASSET_FRAME_MISMATCH"
+    if nodes != [expected_node]:
+        return "INVALID_ACCESSIBILITY_NODE"
+    return None
+
+
+def check_proposal(proposal, frame_id, target):
+    if not isinstance(proposal, dict) or proposal.keys() != {
+        "kind", "target", "observation_id", "origin",
+    }:
+        return "INVALID_PROPOSAL"
+    if proposal["observation_id"] != frame_id:
+        return "ACTION_FRAME_MISMATCH"
+    if (proposal["kind"], proposal["target"], proposal["origin"]) != ("select", target, "simulated"):
+        return "INVALID_PROPOSAL"
+    return None
+
+
+def check_step(fixture, step, observation, frame, number):
+    if not isinstance(step, dict):
+        return "PROMPT_FIELD_NOT_ALLOWED"
+    prompt = step.get("prompt")
+    rejected = check_prompt(prompt, observation, number)
+    if rejected:
+        return rejected
+    rejected = check_assets(fixture, prompt, frame)
+    if rejected:
+        return rejected
+    return check_proposal(step.get("proposal"), prompt["observation_id"], frame[2]["id"])
+
+
+def check_expected_state(state):
+    if not isinstance(state, dict) or state.keys() != {"star_placed", "board_finished"}:
+        return "INVALID_EXPECTED_STATE"
+    if any(type(value) is not bool for value in state.values()):
+        return "INVALID_EXPECTED_STATE"
     return "PASS"
 
 
-def main():
-    path = Path(__file__).with_name("mock_observation.json")
-    fixture = json.loads(path.read_text(encoding="utf-8"))
-    result = verify(fixture)
-    if result != "PASS":
-        raise SystemExit(f"Candidate failed: {result}")
+def verify(fixture):
+    steps = fixture.get("steps")
+    observations = fixture.get("observations")
+    if not isinstance(steps, list) or not isinstance(observations, list):
+        return "OBSERVATION_ORDER"
+    if (len(steps), len(observations)) != (len(FRAMES), len(FRAMES)):
+        return "OBSERVATION_ORDER"
 
+    for number, (step, observation, frame) in enumerate(zip(steps, observations, FRAMES), 1):
+        rejected = check_step(fixture, step, observation, frame, number)
+        if rejected:
+            return rejected
+
+    return check_expected_state(fixture.get("expected_state"))
+
+
+def verify_negative_controls(fixture):
     swapped, missing, future, leaked, nested_leak, future_image = (
         deepcopy(fixture) for _ in range(6)
     )
-    swapped_steps = swapped["steps"]
+    first, second = (step["prompt"] for step in swapped["steps"])
     for field in ("observation_id", "image_ref", "accessibility_ref"):
-        first, second = (step["prompt"] for step in swapped_steps)
         first[field], second[field] = second[field], first[field]
     del missing["images"][missing["steps"][0]["prompt"]["image_ref"]]
     future["steps"][0]["proposal"]["observation_id"] = future["steps"][1]["prompt"]["observation_id"]
@@ -120,6 +150,16 @@ def main():
         if actual != expected:
             raise SystemExit(f"{name}: expected {expected}, got {actual}")
         rejection_codes[name] = actual
+    return rejection_codes
+
+
+def main():
+    path = Path(__file__).with_name("mock_observation.json")
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    result = verify(fixture)
+    if result != "PASS":
+        raise SystemExit(f"Candidate failed: {result}")
+    rejection_codes = verify_negative_controls(fixture)
 
     inputs = []
     proposals = []
