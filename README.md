@@ -2,7 +2,7 @@
 
 Multimodal GUI interaction examples belong here, using mock fixtures with observable interface states and expected outcomes.
 
-Synthetic Factory (synthetic-factory) is the source for selective extraction into this repository. Its long-term architecture remains open. No content has been extracted during this initialization.
+The [historical Python browser package](factory/README.md) uses Synthetic Factory’s shared runtime and catalogs. The mock observation pilot below runs independently.
 
 ## Offline mock observation contract
 
